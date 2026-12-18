@@ -1,0 +1,125 @@
+use eframe::egui;
+use std::path::PathBuf;
+
+struct PhotoViewer {
+    texture: Option<egui::TextureHandle>,
+    title: String,
+    error: Option<String>,
+}
+
+impl PhotoViewer {
+    fn new(initial_path: Option<PathBuf>) -> Self {
+        let mut viewer = Self {
+            texture: None,
+            title: "peek".to_string(),
+            error: None,
+        };
+        if let Some(path) = initial_path {
+            viewer.load_image(path, None);
+        }
+        viewer
+    }
+
+    fn load_image(&mut self, path: PathBuf, ctx: Option<&egui::Context>) {
+        let decoded = image::ImageReader::open(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|r| r.decode().map_err(|e| e.to_string()));
+
+        match decoded {
+            Ok(img) => {
+                let rgba = img.to_rgba8();
+                let size = [rgba.width() as usize, rgba.height() as usize];
+                let color_image = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+
+                self.title = format!(
+                    "peek — {}",
+                    path.file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("image")
+                );
+                self.error = None;
+
+                if let Some(ctx) = ctx {
+                    let handle = ctx.load_texture("photo", color_image, Default::default());
+                    self.texture = Some(handle);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.title.clone()));
+                }
+            }
+            Err(err) => {
+                self.error = Some(err);
+            }
+        }
+    }
+}
+
+impl eframe::App for PhotoViewer {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Support dragging a file straight onto the pop-up window
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        if let Some(path) = dropped.into_iter().next() {
+            self.load_image(path, Some(ctx));
+        }
+
+        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Open Image...").clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
+                        .pick_file()
+                {
+                    self.load_image(path, Some(ctx));
+                }
+                if let Some(err) = &self.error {
+                    ui.colored_label(egui::Color32::RED, err);
+                }
+            });
+        });
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            if let Some(tex) = &self.texture {
+                let avail = ui.available_size();
+                let img_size = tex.size_vec2();
+                let scale = (avail.x / img_size.x).min(avail.y / img_size.y).min(1.0);
+                let display_size = if scale > 0.0 {
+                    img_size * scale
+                } else {
+                    img_size
+                };
+                ui.centered_and_justified(|ui| {
+                    ui.image((tex.id(), display_size));
+                });
+            } else {
+                ui.centered_and_justified(|ui| {
+                    ui.label("Click \"Open Image...\" or drag & drop a photo here.");
+                });
+            }
+        });
+    }
+}
+
+fn main() -> eframe::Result {
+    let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 600.0]),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "peek",
+        options,
+        Box::new(move |cc| {
+            let mut app = PhotoViewer::new(initial_path);
+            // If a CLI path was passed, upload its texture once cc.egui_ctx is ready
+            if let Some(path) = std::env::args_os().nth(1).map(PathBuf::from) {
+                app.load_image(path, Some(&cc.egui_ctx));
+            }
+            Ok(Box::new(app))
+        }),
+    )
+}

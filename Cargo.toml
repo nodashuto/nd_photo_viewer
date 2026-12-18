@@ -1,0 +1,9 @@
+[package]
+name = "nd_photo_viewer"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = "0.38"
+image = "0.25"
+# rfd = "0.15" # native file-picker pop-up dialog
